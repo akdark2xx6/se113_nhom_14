@@ -197,7 +197,11 @@ public class PostgreSqlPhienXacThucRepository implements PhienXacThucRepository,
                 UPDATE se214.phien_xac_thuc
                 SET thu_hoi_luc = ?,
                     ly_do_thu_hoi = ?,
-                    can_thu_hoi_provider = false
+                    can_thu_hoi_provider = false,
+                    access_token_ma_hoa = NULL,
+                    refresh_token_ma_hoa = NULL,
+                    access_token_het_han_luc = NULL,
+                    phien_ban_khoa_ma_hoa = NULL
                 WHERE tai_khoan_id = ?
                   AND thu_hoi_luc IS NULL
                 """;

@@ -326,9 +326,9 @@ public final class PhienXacThuc {
             );
         }
 
-        // ck_phien_credential_cap
-        boolean allCredsNull = supabaseSessionId == null
-                && accessTokenMaHoa == null
+        // ck_phien_credential_cap: supabase_session_id là cột NOT NULL nên vẫn còn sau khi thu hồi;
+        // chỉ bốn cột token phải cùng null.
+        boolean allCredsNull = accessTokenMaHoa == null
                 && refreshTokenMaHoa == null
                 && accessTokenHetHanLuc == null
                 && phienBanKhoaMaHoa == null;
