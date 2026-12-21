@@ -226,6 +226,12 @@ Write-Buoc '3. PostgreSQL 17'
 $coSan = Invoke-Docker @('ps', '-a', '--filter', "name=^$Container$", '--format', '{{.Names}}')
 $moiTao = $false
 if (-not ($coSan -match $Container)) {
+    $coImage = Invoke-Docker @('images', '-q', 'postgres:17')
+    if (-not $coImage) {
+        Write-Host '  Tai image postgres:17 lan dau (khoang 150 MB)...'
+        & docker pull postgres:17
+        if ($LASTEXITCODE -ne 0) { Stop-Loi 'Khong tai duoc image postgres:17. Kiem tra mang va Docker Desktop.' }
+    }
     $env:POSTGRES_PASSWORD = ConvertTo-Ro $bm['PG_POSTGRES']
     Invoke-Docker @('run', '-d', '--name', $Container, '-p', "127.0.0.1:${CongDb}:5432", '-v', "${Volume}:/var/lib/postgresql/data",
         '-e', "POSTGRES_DB=$Database", '-e', 'POSTGRES_PASSWORD', 'postgres:17') | Out-Null
@@ -260,8 +266,8 @@ $env:FLYWAY_DB_USERNAME = 'se214_migrator'
 $env:FLYWAY_DB_PASSWORD = ConvertTo-Ro $bm['PG_MIGRATOR']
 Push-Location (Join-Path $Repo 'backend')
 try {
-    Write-Host '  Lan dau Maven tai thu vien, co the mat vai phut...'
-    & .\mvnw.cmd -B -q flyway:migrate flyway:validate
+    Write-Host '  Lan dau Maven tai thu vien, co the mat 5-10 phut...'
+    & .\mvnw.cmd -B -ntp flyway:migrate flyway:validate
     if ($LASTEXITCODE -ne 0) { Stop-Loi 'Flyway that bai, xem log ngay tren.' }
 } finally { Pop-Location; Remove-Item Env:FLYWAY_DB_PASSWORD -ErrorAction SilentlyContinue }
 Invoke-Docker @('cp', "$Repo/backend/scripts/database/cap-quyen-runtime.sql", "${Container}:/tmp/cap-quyen-runtime.sql") | Out-Null
