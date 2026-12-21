@@ -112,43 +112,57 @@ Invoke-Docker @('info') -KhongDung | Out-Null
 if ($LASTEXITCODE -ne 0) { Stop-Loi 'Docker Desktop chua chay. Mo Docker Desktop, doi bieu tuong chuyen xanh roi chay lai.' }
 Write-Host '  Docker dang chay'
 
+Write-Host '  Tim JDK 21...'
 function Test-Jdk21([string]$Dir) {
-    if ([string]::IsNullOrWhiteSpace($Dir) -or -not (Test-Path (Join-Path $Dir 'bin\javac.exe'))) { return $false }
+    if ([string]::IsNullOrWhiteSpace($Dir) -or ($Dir -match '\\(jbr|jre)(\\|$)')) { return $false }
+    if (-not (Test-Path -LiteralPath (Join-Path $Dir 'bin\javac.exe'))) { return $false }
     $rel = Join-Path $Dir 'release'
-    if (Test-Path $rel) { return [bool](Select-String -Path $rel -Pattern 'JAVA_VERSION="21' -Quiet) }
+    if (Test-Path -LiteralPath $rel) { return [bool](Select-String -LiteralPath $rel -Pattern 'JAVA_VERSION="21' -Quiet) }
     $ErrorActionPreference = 'Continue'
     $v = & (Join-Path $Dir 'bin\javac.exe') -version 2>&1 | Out-String
     return ($v -match 'javac 21')
 }
-$ungVien = New-Object System.Collections.Generic.List[string]
-if ($JavaHome) { $ungVien.Add($JavaHome.Trim().Trim('"')) }
-if ($env:JAVA_HOME) { $ungVien.Add($env:JAVA_HOME) }
-foreach ($lenh in 'javac', 'java') {
-    Get-Command $lenh -All -ErrorAction SilentlyContinue | ForEach-Object {
-        $ungVien.Add((Split-Path -Parent (Split-Path -Parent $_.Source)))
-    }
-}
-foreach ($khoa in 'HKLM:\SOFTWARE\JavaSoft\JDK', 'HKLM:\SOFTWARE\Eclipse Adoptium\JDK', 'HKLM:\SOFTWARE\Eclipse Foundation\JDK',
-    'HKLM:\SOFTWARE\Microsoft\JDK', 'HKLM:\SOFTWARE\Azul Systems\Zulu', 'HKLM:\SOFTWARE\Amazon Corretto') {
-    Get-ChildItem $khoa -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
-        foreach ($tenGiaTri in 'JavaHome', 'Path', 'InstallationPath') {
-            $g = $_.GetValue($tenGiaTri); if ($g) { $ungVien.Add([string]$g) }
+$daXet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+function Find-Jdk21 {
+    # 1) Nguon nhanh: -JavaHome, JAVA_HOME, PATH, registry
+    $nhanh = New-Object System.Collections.Generic.List[string]
+    if ($JavaHome) { $nhanh.Add($JavaHome.Trim().Trim('"').TrimEnd('\')) }
+    if ($env:JAVA_HOME) { $nhanh.Add($env:JAVA_HOME.TrimEnd('\')) }
+    foreach ($lenh in 'javac', 'java') {
+        foreach ($c in @(Get-Command $lenh -All -CommandType Application -ErrorAction SilentlyContinue)) {
+            $nhanh.Add((Split-Path -Parent (Split-Path -Parent $c.Source)))
         }
     }
-}
-$goc = @("$env:ProgramFiles", "${env:ProgramFiles(x86)}", "$env:LOCALAPPDATA\Programs", "$HOME\.jdks", "$HOME\scoop\apps") |
-    Where-Object { $_ -and (Test-Path $_) }
-foreach ($g in $goc) {
-    Get-ChildItem $g -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-        $ungVien.Add($_.FullName)
-        Get-ChildItem $_.FullName -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-            $ungVien.Add($_.FullName)
-            Get-ChildItem $_.FullName -Directory -ErrorAction SilentlyContinue | ForEach-Object { $ungVien.Add($_.FullName) }
+    foreach ($khoa in 'HKLM:\SOFTWARE\JavaSoft\JDK', 'HKLM:\SOFTWARE\Eclipse Adoptium', 'HKLM:\SOFTWARE\Eclipse Foundation',
+        'HKLM:\SOFTWARE\Microsoft\JDK', 'HKLM:\SOFTWARE\Azul Systems\Zulu', 'HKLM:\SOFTWARE\Amazon Corretto') {
+        foreach ($k in @(Get-ChildItem $khoa -Recurse -ErrorAction SilentlyContinue)) {
+            foreach ($ten in 'JavaHome', 'Path', 'InstallationPath') {
+                $g = $k.GetValue($ten); if ($g) { $nhanh.Add(([string]$g).TrimEnd('\')) }
+            }
         }
     }
+    foreach ($d in $nhanh) { if ($daXet.Add($d) -and (Test-Jdk21 $d)) { return $d } }
+
+    # 2) Quet thu muc, chi vao cac thu muc co ten giong nha phat hanh JDK, toi da 3 cap
+    $tenJdk = 'java|jdk|adoptium|eclipse|temurin|zulu|azul|corretto|amazon|microsoft|openjdk|bellsoft|liberica|semeru|graalvm|oracle|jbr21|\.jdks'
+    $goc = @("$env:ProgramFiles", "${env:ProgramFiles(x86)}", "$env:LOCALAPPDATA\Programs", "$HOME\.jdks", "$HOME\scoop\apps", 'C:\Java', 'C:\jdk') |
+        Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+    foreach ($g in $goc) {
+        $cap1 = @(Get-ChildItem -LiteralPath $g -Directory -ErrorAction SilentlyContinue)
+        if ($g -notmatch '\\\.jdks$|\\Java$|\\jdk$') { $cap1 = @($cap1 | Where-Object { $_.Name -match $tenJdk }) }
+        foreach ($a in $cap1) {
+            if ($daXet.Add($a.FullName) -and (Test-Jdk21 $a.FullName)) { return $a.FullName }
+            foreach ($b in @(Get-ChildItem -LiteralPath $a.FullName -Directory -ErrorAction SilentlyContinue)) {
+                if ($daXet.Add($b.FullName) -and (Test-Jdk21 $b.FullName)) { return $b.FullName }
+                foreach ($c in @(Get-ChildItem -LiteralPath $b.FullName -Directory -ErrorAction SilentlyContinue)) {
+                    if ($daXet.Add($c.FullName) -and (Test-Jdk21 $c.FullName)) { return $c.FullName }
+                }
+            }
+        }
+    }
+    return $null
 }
-$jdkDir = $ungVien | Where-Object { $_ -and ($_ -notmatch '\\(jbr|jre)(\\|$)') } | Select-Object -Unique |
-    Where-Object { Test-Jdk21 $_ } | Select-Object -First 1
+$jdkDir = Find-Jdk21
 if (-not $jdkDir) {
     Stop-Loi ("Khong tim thay JDK 21 (can thu muc co bin\javac.exe ban 21).`n" +
         "  Cai: winget install EclipseAdoptium.Temurin.21.JDK  roi mo PowerShell moi va chay lai.`n" +
