@@ -240,24 +240,30 @@ if (-not ($coSan -match $Container)) {
     Write-Host "  Da tao container $Container (cong $CongDb, volume $Volume)."
 } else {
     Invoke-Docker @('start', $Container) | Out-Null
-    Write-Host "  Da khoi dong container $Container co san."
+    Write-Host "  Da khoi dong container $Container co san (tao tu truoc)."
+    Write-Host '  Dang cho PostgreSQL san sang (toi da 2 phut)...'
 }
 $i = 0
 do {
     Start-Sleep 2; $i++
     $ok = Invoke-Docker @('exec', $Container, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', $Database) -KhongDung
 } until (($ok -match 'accepting') -or $i -ge 60)
-if (-not ($ok -match 'accepting')) { Stop-Loi 'PostgreSQL khong san sang sau 2 phut.' }
+if (-not ($ok -match 'accepting')) {
+    $nhatKy = Invoke-Docker @('logs', '--tail', '20', $Container) -KhongDung | Out-String
+    Stop-Loi "PostgreSQL khong san sang sau 2 phut. 20 dong log cuoi cua ${Container}:`n$nhatKy"
+}
 Write-Host '  PostgreSQL san sang.'
 
-$daCoRole = Invoke-PsqlStdin 'postgres' "SELECT count(*) FROM pg_roles WHERE rolname IN ('se214_migrator','se214_runtime') AND rolcanlogin;"
+$daCoRole = Invoke-PsqlStdin 'postgres' "SELECT count(*) FROM pg_roles WHERE rolname IN ('se214_migrator','se214_runtime');"
 if ($moiTao -or -not ($daCoRole -match '\b2\b')) {
     Invoke-Docker @('cp', "$Repo/backend/scripts/database/bootstrap-roles.sql", "${Container}:/tmp/bootstrap-roles.sql") | Out-Null
     Invoke-Docker @('exec', $Container, 'psql', '-X', '-q', '-U', 'postgres', '-d', $Database, '-f', '/tmp/bootstrap-roles.sql') | Out-Null
-    $mig = ConvertTo-Ro $bm['PG_MIGRATOR']; $run = ConvertTo-Ro $bm['PG_RUNTIME']
-    Invoke-PsqlStdin 'postgres' "ALTER ROLE se214_migrator LOGIN PASSWORD '$mig'; ALTER ROLE se214_runtime LOGIN PASSWORD '$run';" | Out-Null
     Write-Host '  Da tao role se214_migrator, se214_runtime.'
 }
+# Luon dat mat khau role theo ban da luu, ke ca khi container cu da duoc dung tay voi mat khau khac.
+$mig = ConvertTo-Ro $bm['PG_MIGRATOR']; $run = ConvertTo-Ro $bm['PG_RUNTIME']
+Invoke-PsqlStdin 'postgres' "ALTER ROLE se214_migrator LOGIN PASSWORD '$mig'; ALTER ROLE se214_runtime LOGIN PASSWORD '$run';" | Out-Null
+Write-Host '  Da dong bo mat khau role se214_migrator, se214_runtime.'
 
 # ---------------------------------------------------------------- 4. Flyway + cap quyen
 Write-Buoc '4. Flyway migrate va cap quyen runtime'
